@@ -1,0 +1,8 @@
+{
+    "name": "PDF → Markdown",
+    "description": "Wandelt eine oder mehrere PDFs im Browser in Markdown um und prüft jedes Ergebnis automatisch auf Qualität (Textverlust, Scans, Kodierungsfehler, Struktur).",
+    "category": "Dokumente",
+    "tags": ["PDF", "Markdown", "Batch", "Konverter", "Qualitätscheck"],
+    "created": "2026-12-15",
+    "lastUpdated": "2026-12-15"
+}
