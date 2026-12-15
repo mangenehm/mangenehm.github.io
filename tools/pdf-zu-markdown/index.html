@@ -59,6 +59,32 @@
   .render pre { background: #f3f3f3; padding: 8px; overflow: auto; }
   .render .li { margin: 2px 0; } .render .pg { color: #999; font-size: 12px; border-top: 1px dashed #ccc; margin: 14px 0 6px; padding-top: 2px; }
   .hint { color: #777; font-size: 13px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .chip { border: 1px solid #ccc; background: #fff; border-radius: 6px; padding: 4px 8px; cursor: pointer; font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  .chip.on { border-color: var(--pri); box-shadow: 0 0 0 2px #cfe3fa; }
+  .chip i { font-style: normal; color: #fff; border-radius: 10px; padding: 1px 7px; font-weight: bold; font-size: 12px; }
+  .chip i.ok { background: var(--ok); } .chip i.warn { background: var(--warn); } .chip i.err { background: var(--err); }
+  .cmp { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-bottom: 16px; }
+  @media (max-width: 760px) { .cmp { grid-template-columns: 1fr; } }
+  .cmp h4 { margin: 0 0 6px; font-size: 14px; }
+  .pgwrap { position: relative; border: 1px solid #ccc; background: #fff; line-height: 0; overflow: hidden; }
+  .pgwrap canvas { max-width: 100%; }
+  .ov { position: absolute; border: 2px solid rgba(0, 102, 204, .55); background: rgba(0, 102, 204, .06); pointer-events: none; }
+  .ov.torn { border-color: rgba(230, 145, 0, .95); background: rgba(230, 145, 0, .22); }
+  .ov b { position: absolute; left: -20px; top: -2px; background: #0066cc; color: #fff; font: bold 11px/14px Arial; padding: 0 4px; }
+  .ov.torn b { background: #e69100; }
+  .blocks { max-height: 640px; overflow: auto; border: 1px solid #ccc; border-radius: 4px; padding: 8px; background: #fff; }
+  .blk { display: flex; gap: 8px; padding: 5px 6px; border-left: 4px solid #ddd; margin-bottom: 5px; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+  .blk.torn { border-color: var(--warn); background: #fff6e5; }
+  .blk b { flex: none; min-width: 20px; height: 18px; line-height: 18px; text-align: center; border-radius: 9px; background: #0066cc; color: #fff; font-size: 11px; }
+  .blk.torn b { background: #e69100; }
+  .blk span { flex: 1; min-width: 0; }
+  .pnote { font-size: 13px; color: #555; margin: 0 0 10px; }
+  .aiRow { border: 1px solid var(--bd); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; font-size: 14px; }
+  .aiRow.bad { border-color: #e3a0a0; background: #fdf3f3; }
+  .aiRow label { display: flex; gap: 8px; align-items: center; }
+  .aiRow details { margin-top: 6px; } .aiRow pre { white-space: pre-wrap; background: #f7f7f7; padding: 6px; border-radius: 4px; font-size: 12px; max-height: 260px; overflow: auto; margin: 0; }
+  .aiRow .cmp { margin: 6px 0 0; }
   .err-banner { background: #fdecea; color: #b71c1c; border-radius: 6px; padding: 10px 14px; margin-bottom: 16px; display: none; }
   @media (max-width: 640px) { body { padding: 10px; } th.hide-s, td.hide-s { display: none; } }
 </style>
@@ -103,6 +129,24 @@
     <button class="btn sec" id="btnReport" disabled>Qualitätsbericht (.md)</button>
     <label class="hint"><input type="checkbox" id="oSort" checked> schlechteste zuerst</label>
   </div>
+  <div class="bar" style="margin-top:8px">
+    <button class="btn sec" id="btnAi" disabled title="Problemseiten + Befunde + Seitenbilder als ZIP für eine KI">KI-Paket (Problemseiten)</button>
+    <label class="hint"><input type="checkbox" id="oPng" checked> Seitenbilder (PNG) beilegen</label>
+    <span class="spacer"></span>
+    <button class="btn sec" id="btnImport" disabled>KI-Korrektur importieren</button>
+  </div>
+</div>
+
+<div class="card" id="aiCard" style="display:none">
+  <h2>KI-Korrektur importieren</h2>
+  <p class="hint">Füge die korrigierten Seiten der KI ein (Format wie im <code>auftrag.md</code>: <code>&lt;!-- Datei: … --&gt;</code> und <code>&lt;!-- Seite N --&gt;</code>) oder wähle eine .md-Datei. Das Tool prüft jede Seite: Der Text muss <b>zeichengleich</b> bleiben (nur Reihenfolge, Umbrüche und Formatierung dürfen sich ändern).</p>
+  <textarea class="md" id="aiText" style="height:180px" placeholder="Korrigiertes Markdown hier einfügen …"></textarea>
+  <div class="bar">
+    <input type="file" id="aiFile" accept=".md,.txt,text/markdown,text/plain">
+    <button class="btn" id="btnAiCheck">Prüfen</button>
+    <button class="btn sec" id="btnAiClose">Schließen</button>
+  </div>
+  <div id="aiResult"></div>
 </div>
 
 <div class="card" id="detail" style="display:none"></div>
@@ -133,11 +177,98 @@ const escHtml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').repl
 const fmt = n => Math.round(n).toLocaleString('de-DE');
 
 /* ---------- Schritt 1: Extraktion je Seite ---------- */
+const alnumOf = s => (s.toLowerCase().match(/[\p{L}\p{N}]/gu) || []).join('');
+const rowCount = (items, ms) => new Set(items.map(i => Math.round(i.y / (ms * 0.6)))).size;
+
+/* Spaltenerkennung: sucht einen senkrechten Leerstreifen (Gutter), den nur wenige Elemente (Überschriften o. Ä.) überspannen */
+function findGutter(items) {
+  const n = items.length; if (n < 8) return null;
+  const ms = median(items.map(i => i.size)) || 10;
+  let xmin = Infinity, xmax = -Infinity;
+  for (const it of items) { xmin = Math.min(xmin, it.x); xmax = Math.max(xmax, it.x + it.w); }
+  const W = xmax - xmin; if (!(W > 8 * ms)) return null;
+  const B = Math.ceil(W) + 1, cov = new Int32Array(B + 1);
+  for (const it of items) {
+    const a = Math.max(0, Math.floor(it.x - xmin)), b = Math.min(B, Math.ceil(it.x + it.w - xmin));
+    for (let k = a; k < b; k++) cov[k]++;
+  }
+  const rows = rowCount(items, ms), tol = Math.max(1, Math.floor(0.06 * rows));
+  const lo = Math.floor(0.1 * W), hi = Math.ceil(0.9 * W), cands = [];
+  for (let k = lo; k <= hi;) {
+    if (cov[k] <= tol) {
+      let e = k; while (e <= hi && cov[e] <= tol) e++;
+      if (k > lo && e <= hi && e - k >= 0.9 * ms) cands.push({ a: k, b: e });
+      k = e;
+    } else k++;
+  }
+  cands.sort((p, q) => (q.b - q.a) - (p.b - p.a));
+  for (const c of cands) {
+    const w = c.b - c.a, cs = xmin + c.a + w / 4, ce = xmin + c.b - w / 4, cx = xmin + (c.a + c.b) / 2;
+    const spanning = [], left = [], right = [];
+    for (const it of items) {
+      if (it.x + it.w > cs && it.x < ce) spanning.push(it);
+      else if (it.x + it.w / 2 < cx) left.push(it); else right.push(it);
+    }
+    if (spanning.length > 0.35 * n) continue;
+    const ok = part => { const r = rowCount(part, ms); return r >= 3 && part.reduce((s, i) => s + i.s.length, 0) / r >= 14; };
+    if (ok(left) && ok(right)) return { cx, left, right, spanning, ms };
+  }
+  return null;
+}
+
+/* Lesereihenfolge: Seite in Regionen teilen (Spalten nacheinander, volle Breite dazwischen) */
+/* Kein durchgehender Gutter: an der größten waagerechten Lücke teilen, wenn dadurch irgendwo Spalten erkennbar werden
+   (z. B. Fließtext oben, zweispaltiger Block darunter) */
+function cutHorizontal(items, depth) {
+  if (items.length < 8) return [items];
+  const ms = median(items.map(i => i.size)) || 10;
+  const sorted = items.slice().sort((a, b) => b.y - a.y), bands = [];
+  for (const it of sorted) {
+    const top = it.y + 0.9 * it.size, bot = it.y - 0.25 * it.size, last = bands[bands.length - 1];
+    if (last && top >= last.bot) last.bot = Math.min(last.bot, bot); else bands.push({ top, bot });
+  }
+  let best = -1, bg = 1.0 * ms;
+  for (let k = 1; k < bands.length; k++) { const gap = bands[k - 1].bot - bands[k].top; if (gap > bg) { bg = gap; best = k; } }
+  if (best < 0) return [items];
+  const cutY = (bands[best - 1].bot + bands[best].top) / 2;
+  const top = items.filter(i => i.y >= cutY), bot = items.filter(i => i.y < cutY);
+  if (!top.length || !bot.length) return [items];
+  const a = orderRegions(top, depth + 1), b = orderRegions(bot, depth + 1);
+  return a.length > 1 || b.length > 1 ? [...a, ...b] : [items];
+}
+
+function orderRegions(items, depth = 0) {
+  if (depth > 8) return [items];
+  const g = findGutter(items);
+  if (!g) return depth < 8 ? cutHorizontal(items, depth) : [items];
+  const bands = [];
+  for (const it of g.spanning.slice().sort((a, b) => b.y - a.y)) {
+    const top = it.y + 0.9 * it.size + 0.3 * g.ms, bot = it.y - 0.25 * it.size - 0.3 * g.ms, last = bands[bands.length - 1];
+    if (last && top >= last.bot) { last.bot = Math.min(last.bot, bot); last.top = Math.max(last.top, top); } else bands.push({ top, bot });
+  }
+  const nb = bands.length;
+  const stripes = Array.from({ length: nb + 1 }, () => ({ L: [], R: [] })), inBand = Array.from({ length: nb }, () => []);
+  const place = (it, side) => {
+    const bi = bands.findIndex(b => it.y <= b.top && it.y >= b.bot);
+    if (bi >= 0) { inBand[bi].push(it); return; }
+    let s = 0; while (s < nb && bands[s].bot > it.y) s++;
+    stripes[s][side].push(it);
+  };
+  g.left.forEach(it => place(it, 'L')); g.right.forEach(it => place(it, 'R')); g.spanning.forEach(it => place(it, 'L'));
+  const out = [];
+  for (let s = 0; s <= nb; s++) {
+    // spanning items sind per Definition in einem Band; Rest eines Streifens: links, dann rechts
+    for (const side of ['L', 'R']) if (stripes[s][side].length) out.push(...orderRegions(stripes[s][side], depth + 1));
+    if (s < nb && inBand[s].length) out.push(inBand[s]);
+  }
+  return out;
+}
+
 function groupLines(items) {
   items.sort((a, b) => b.y - a.y || a.x - b.x);
   const rows = []; let cur = null;
   for (const it of items) {
-    if (cur && Math.abs(cur.y - it.y) <= 0.4 * Math.max(cur.maxSize, it.size)) { cur.items.push(it); cur.maxSize = Math.max(cur.maxSize, it.size); }
+    if (cur && Math.abs(cur.y - it.y) <= 0.5 * Math.max(cur.maxSize, it.size)) { cur.items.push(it); cur.maxSize = Math.max(cur.maxSize, it.size); }
     else { cur = { y: it.y, items: [it], maxSize: it.size }; rows.push(cur); }
   }
   const lines = [];
@@ -161,7 +292,7 @@ function groupLines(items) {
     for (const s of segs) if (s.s.length > dom.s.length) dom = s;
     lines.push({
       y: r.y, x0: cells[0].x0, x1: Math.max(...cells.map(c => c.x1)), size: dom.size, cells, segs,
-      plain: plainOf(segs), mono: segs.every(s => s.mono)
+      plain: plainOf(segs), mono: segs.every(s => s.mono), si: Math.min(...segs.map(s => s.si))
     });
   }
   return lines.filter(l => l.plain);
@@ -195,14 +326,15 @@ async function extractPage(page, n, opts) {
       } catch (e) { /* ignorieren */ }
       return (fcache[name] = r);
     };
-    const items = [];
+    const items = []; let si = 0;
     for (const it of tc.items) {
+      si++;
       if (typeof it.str !== 'string') continue;
       const s = normStr(it.str);
       if (!s.trim()) continue;
       const t = it.transform;
       const size = Math.hypot(t[2], t[3]) || it.height || 10;
-      items.push({ s, x: t[4], y: t[5], w: it.width, size, ...fontInfo(it.fontName), link: null, sp: false });
+      items.push({ s, x: t[4], y: t[5], w: it.width, size, si, ...fontInfo(it.fontName), link: null, sp: false });
     }
     if (opts.links) {
       try {
@@ -225,7 +357,11 @@ async function extractPage(page, n, opts) {
     const words = raw.match(/\p{L}{5,}/gu) || [];
     out.longWords = words.length;
     out.vowelless = words.filter(w => !/[aeiouyäöüáàâéèêíóú]/i.test(w)).length;
-    out.lines = groupLines(items);
+    const v = page.view || [0, 0, 0, 0]; out.h = v[3] - v[1]; out.y0 = v[1];
+    const regions = window.__noXYCut ? [items] : orderRegions(items);
+    out.cols = regions.length;
+    out.lines = [];
+    regions.forEach((r, ri) => groupLines(r).forEach(l => { l.rg = ri; out.lines.push(l); }));
   } catch (e) {
     out.error = e.message || String(e);
   }
@@ -254,8 +390,7 @@ async function extractDoc(file, opts, onProgress) {
     onProgress(n, pdf.numPages);
     await tick();
   }
-  await pdf.destroy();
-  return pages;
+  return { pages, pdf };
 }
 
 /* ---------- Schritt 2: Markdown aufbauen ---------- */
@@ -329,7 +464,15 @@ function tryTable(lines, i) {
     assigned.forEach((c, k) => { if (c) { slots[k][0] = Math.min(slots[k][0], c.x0); slots[k][1] = Math.max(slots[k][1], c.x1); } });
     rows.push(assigned); j++;
   }
-  if (!(rows.length >= 3 || (rows.length >= 2 && slots.length >= 3))) return null;
+  if (rows.length < 3) return null;
+  if (rows.filter(r => r.every(Boolean)).length < 0.7 * rows.length) return null;
+  // Spalten müssen über die Zeilen hinweg ausgerichtet sein (links, rechts oder mittig) – sonst ist es Fließtext mit weiten Lücken
+  const tolA = 0.8 * first.size;
+  for (let k = 0; k < slots.length; k++) {
+    const cs = rows.map(r => r[k]).filter(Boolean); if (cs.length < 2) continue;
+    const spread = f => Math.max(...cs.map(f)) - Math.min(...cs.map(f));
+    if (spread(c => c.x0) > tolA && spread(c => c.x1) > tolA && spread(c => (c.x0 + c.x1) / 2) > tolA) return null;
+  }
   const all = rows.flat().filter(Boolean);
   const avg = all.reduce((s, c) => s + c.text.length, 0) / all.length;
   if (avg > 38) return { multicol: true, rows, next: j };
@@ -350,16 +493,16 @@ function markHeaderFooter(pages, opts) {
   const N = pages.filter(p => p.lines.length).length;
   if (N < 2) return res;
   const pnum = /^\s*(?:seite|page|s\.)?\s*\d{1,4}(?:\s*(?:von|of|\/)\s*\d{1,4})?\s*$/i;
-  const cands = p => { const L = p.lines; return [...new Set([L[0], L[1], L[L.length - 2], L[L.length - 1]].filter(Boolean))]; };
+  const edge = p => p.lines.filter(l => p.h ? (l.y > p.y0 + 0.9 * p.h || l.y < p.y0 + 0.1 * p.h) : false);
+  const cands = p => { const L = p.lines; return p.h ? edge(p) : [...new Set([L[0], L[1], L[L.length - 2], L[L.length - 1]].filter(Boolean))]; };
   const norm = l => l.plain.replace(/\d+/g, '#').toLowerCase();
   const counts = new Map();
   pages.forEach(p => { new Set(cands(p).map(norm)).forEach(k => counts.set(k, (counts.get(k) || 0) + 1)); });
   const need = Math.max(3, Math.ceil(N * 0.5));
   pages.forEach(p => {
-    const L = p.lines; if (!L.length) return;
+    if (!p.lines.length) return;
     cands(p).forEach(l => {
-      const isEdge = l === L[0] || l === L[L.length - 1];
-      if ((isEdge && pnum.test(l.plain)) || (N >= 3 && counts.get(norm(l)) >= need)) {
+      if (pnum.test(l.plain) || (N >= 3 && counts.get(norm(l)) >= need)) {
         l.removed = true; res.removedLines++; res.removedAlnum += cntAlnum(l.plain);
       }
     });
@@ -367,9 +510,20 @@ function markHeaderFooter(pages, opts) {
   return res;
 }
 
+function blockText(b) {
+  if (b.kind === 'list') return b.items.map(it => '  '.repeat(it.lvl) + it.mark + ' ' + it.text).join('\n');
+  if (b.kind === 'p') return b.text.replace(/^(#{1,6}\s|>|[-+]\s|=+$)/, '\\$1').replace(/^(\d+)([.)])(\s)/, '$1\\$2$3');
+  return b.text;
+}
+const assembleMd = blocks => blocks.map(b => b.md).join('\n\n') + '\n';
+
 function buildMarkdown(pages, opts) {
   const hf = markHeaderFooter(pages, opts);
   const kept = pages.map(p => p.lines.filter(l => !l.removed));
+  pages.forEach((p, pi) => {
+    p.ref = alnumOf(kept[pi].flatMap(l => l.segs).sort((a, b) => a.si - b.si).map(s => s.s).join(' '));
+    p.emitted = []; p.cellLines = 0; p.cellEx = '';
+  });
   const allKept = kept.flat();
   // Fließtextgröße (zeichengewichteter Median)
   const ws = []; allKept.forEach(l => { for (let k = 0; k < Math.min(l.plain.length, 200); k += 10) ws.push(l.size); });
@@ -384,35 +538,43 @@ function buildMarkdown(pages, opts) {
   hs.forEach(s => { if (!reps.length || reps[reps.length - 1] / s > 1.06) reps.push(s); });
   const levelOf = l => { if (l.size < body * 1.15 || l.plain.length > 150 || l.mono) return 0; const k = reps.findIndex(r => Math.abs(l.size - r) / r < 0.06); return k < 0 ? 0 : Math.min(k + 1, 4); };
 
-  const blocks = []; let cur = null, pendingMark = null, list = null;
+  const blocks = []; let cur = null, pendingMark = null, list = null, curPage = 0, P = null;
   const stats = { headings: 0, listItems: 0, tables: 0, codeBlocks: 0, multicolPages: [], removedLines: hf.removedLines, removedAlnum: hf.removedAlnum };
+  const newB = (kind, o) => Object.assign({ kind, pg: curPage, boxes: [] }, o);
+  const box = (b, l) => b.boxes.push({ pg: curPage, x0: l.x0, x1: l.x1, y0: l.y - 0.22 * l.size, y1: l.y + 0.9 * l.size });
+  const note = l => P.emitted.push({ t: l.plain, x0: Math.round(l.x0), x1: Math.round(l.x1), y: Math.round(l.y), s: Math.round(l.size * 10) / 10, si: l.si, rg: l.rg, c: l.cells.length });
   const pushMark = () => { if (pendingMark) { blocks.push(pendingMark); pendingMark = null; } };
   const flush = () => { if (cur) { blocks.push(cur); cur = null; pushMark(); } };
   const emit = b => { flush(); pushMark(); blocks.push(b); list = null; };
   const endsSentence = t => /[.!?:;…"“”)\]]$/.test(t);
 
   pages.forEach((p, pi) => {
+    curPage = p.n; P = p;
     const lines = kept[pi];
-    if (opts.pageSep === 'comment') pendingMark = { t: 'raw', text: '<!-- Seite ' + p.n + ' -->' };
-    else if (opts.pageSep === 'hr' && p.n > 1) pendingMark = { t: 'raw', text: '---' };
+    if (opts.pageSep === 'comment') pendingMark = newB('mark', { text: '<!-- Seite ' + p.n + ' -->' });
+    else if (opts.pageSep === 'hr' && p.n > 1) pendingMark = newB('mark', { text: '---' });
     else pendingMark = null;
     let prev = null, first = true;
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
-      const dy = prev ? prev.y - l.y : Infinity;
+      const dy = prev && prev.rg === l.rg ? prev.y - l.y : (prev ? 0 : Infinity);
       // Tabelle
       if (l.cells.length >= 2) {
         const tb = tryTable(lines, i);
-        if (tb && tb.rows && !tb.multicol) { emit({ t: 'raw', text: renderTable(tb.rows) }); stats.tables++; i = tb.next - 1; prev = lines[i]; first = false; continue; }
+        if (tb && tb.rows && !tb.multicol) {
+          const b = newB('table', { text: renderTable(tb.rows) });
+          for (let k = i; k < tb.next; k++) { box(b, lines[k]); note(lines[k]); }
+          emit(b); stats.tables++; i = tb.next - 1; prev = lines[i]; first = false; continue;
+        }
         if (tb && tb.multicol) {
-          // mehrspaltiger Block: erst komplette linke Spalte, dann die nächste
+          // mehrspaltiger Block, der nicht per Spaltenerkennung getrennt wurde: Spalten nacheinander lesen
           if (!stats.multicolPages.includes(p.n)) stats.multicolPages.push(p.n);
           const virt = [];
           for (let k = 0; k < tb.rows[0].length; k++) {
             tb.rows.forEach((row, ri) => {
               const c = row[k]; if (!c) return;
               const src = lines[i + ri];
-              virt.push({ y: src.y, x0: c.x0, x1: c.x1, size: c.segs[0].size, cells: [c], segs: c.segs.map((g, gi) => gi ? g : { ...g, sp: false }), plain: c.text, mono: false });
+              virt.push({ y: src.y, x0: c.x0, x1: c.x1, size: c.segs[0].size, cells: [c], segs: c.segs.map((g, gi) => gi ? g : { ...g, sp: false }), plain: c.text, mono: false, si: c.segs[0].si, rg: src.rg });
             });
           }
           lines.splice(i, tb.next - i, ...virt); i--; continue;
@@ -420,22 +582,25 @@ function buildMarkdown(pages, opts) {
       }
       // Code
       if (l.mono) {
-        let j = i; const minX = Math.min(...[l].map(x => x.x0));
-        const buf = [];
+        let j = i; const buf = [];
         while (j < lines.length && lines[j].mono) { buf.push(lines[j]); j++; }
         const mx = Math.min(...buf.map(b => b.x0));
         const code = buf.map(b => ' '.repeat(Math.max(0, Math.round((b.x0 - mx) / (b.size * 0.6)))) + b.segs.map((s, k) => (k > 0 && s.sp ? ' ' : '') + s.s).join(''));
-        emit({ t: 'raw', text: '```\n' + code.join('\n') + '\n```' }); stats.codeBlocks++;
+        const b = newB('code', { text: '```\n' + code.join('\n') + '\n```' });
+        buf.forEach(x => { box(b, x); note(x); });
+        emit(b); stats.codeBlocks++;
         i = j - 1; prev = lines[i]; first = false; continue;
       }
       // Überschrift
       const lvl = levelOf(l);
       if (lvl && !BUL_RE.test(l.plain)) {
         let text = inline(l.segs, true), j = i;
+        const b = newB('heading'); box(b, l); note(l);
         while (j + 1 < lines.length && levelOf(lines[j + 1]) === lvl && lines[j].y - lines[j + 1].y < 1.7 * lines[j + 1].size && lines[j + 1].cells.length < 2) {
-          j++; text = joinLines(text, inline(lines[j].segs, true), opts.dehyph);
+          j++; text = joinLines(text, inline(lines[j].segs, true), opts.dehyph); box(b, lines[j]); note(lines[j]);
         }
-        emit({ t: 'raw', text: '#'.repeat(lvl) + ' ' + text }); stats.headings++;
+        b.text = '#'.repeat(lvl) + ' ' + text;
+        emit(b); stats.headings++;
         i = j; prev = lines[i]; first = false; continue;
       }
       // Liste
@@ -446,17 +611,18 @@ function buildMarkdown(pages, opts) {
         const kind = mn ? 'n' : 'b', tol = l.size * 0.6;
         if (list) {
           while (list.bases.length && l.x0 < list.bases[list.bases.length - 1] - tol) list.bases.pop();
-          if (!list.bases.length || (list.bases.length === 1 && list.kind !== kind)) list = null;
+          if (!list.bases.length || (list.bases.length === 1 && list.lkind !== kind)) list = null;
         }
-        if (!list) { flush(); pushMark(); list = { t: 'list', items: [], bases: [], kind }; blocks.push(list); }
+        if (!list) { flush(); pushMark(); list = newB('list', { items: [], bases: [], lkind: kind }); blocks.push(list); }
         if (!list.bases.length || l.x0 > list.bases[list.bases.length - 1] + tol) list.bases.push(l.x0);
         list.items.push({ lvl: list.bases.length - 1, mark: mn ? mn[1] + '.' : '-', text, x0: l.x0 });
+        box(list, l); note(l);
         stats.listItems++; prev = l; first = false; continue;
       }
       // Fortsetzung eines Listenpunkts
       if (list && dy <= leading * 1.45 && dy > 0 && l.x0 > list.bases[0] + l.size * 0.6) {
         const it = list.items[list.items.length - 1];
-        it.text = joinLines(it.text, inline(l.segs), opts.dehyph); prev = l; continue;
+        it.text = joinLines(it.text, inline(l.segs), opts.dehyph); box(list, l); note(l); prev = l; continue;
       }
       list = null;
       // Absatz
@@ -464,28 +630,20 @@ function buildMarkdown(pages, opts) {
       let cont = false;
       if (cur) {
         if (first) cont = !endsSentence(cur.text) && Math.abs(l.size - cur.size) < 0.12 * body && Math.abs(l.x0 - cur.x0) < l.size * 1.5;
+        else if (prev && prev.rg !== l.rg) cont = !endsSentence(cur.text) && Math.abs(l.size - cur.size) < 0.12 * body &&
+          (/^\p{Ll}/u.test(l.plain) || /,$/.test(cur.text) || FUNC_END.test(cur.text));
         else cont = dy > 0 && dy <= leading * 1.45 && Math.abs(l.size - cur.size) < 0.12 * body &&
           !(l.x0 - cur.lastX0 > l.size * 0.8 && endsSentence(cur.text));
       }
-      if (cont) { cur.text = joinLines(cur.text, md, opts.dehyph); cur.lastX0 = l.x0; }
-      else { flush(); pushMark(); cur = { t: 'p', text: md, size: l.size, x0: l.x0, lastX0: l.x0 }; }
+      if (l.cells.length >= 2 && l.cells.every(c => c.text.length >= 12) && l.cells.some((c, k) => k && c.x0 - l.cells[k - 1].x1 >= 2.5 * l.size)) { p.cellLines++; if (!p.cellEx) p.cellEx = l.plain.slice(0, 90); }
+      if (cont) { cur.text = joinLines(cur.text, md, opts.dehyph); cur.lastX0 = l.x0; box(cur, l); note(l); }
+      else { flush(); pushMark(); cur = newB('p', { text: md, size: l.size, x0: l.x0, lastX0: l.x0 }); box(cur, l); note(l); }
       prev = l; first = false;
     }
-    if (!lines.length) { /* Seite ohne Text: Marker bleibt stehen */ }
   });
   flush(); pushMark();
-
-  const parts = []; const paras = [];
-  for (const b of blocks) {
-    if (b.t === 'raw') parts.push(b.text);
-    else if (b.t === 'list') parts.push(b.items.map(it => '  '.repeat(it.lvl) + it.mark + ' ' + it.text).join('\n'));
-    else {
-      const t = b.text.replace(/^(#{1,6}\s|>|[-+]\s|=+$)/, '\\$1').replace(/^(\d+)([.)])(\s)/, '$1\\$2$3');
-      paras.push(t); parts.push(t);
-    }
-  }
-  stats.paras = paras;
-  return { md: parts.join('\n\n') + '\n', stats, body };
+  blocks.forEach(b => { b.md = blockText(b); });
+  return { blocks, md: assembleMd(blocks), stats, body };
 }
 
 /* ---------- Schritt 3: Qualitätscheck ---------- */
@@ -501,7 +659,6 @@ function lintMarkdown(md) {
     if ((clean.match(/\[/g) || []).length !== (clean.match(/\]/g) || []).length) issues.push('Unausgewogene eckige Klammern (Zeile ' + (i + 1) + ')');
   });
   if (fence) issues.push('Nicht geschlossener Codeblock');
-  // Tabellen
   let k = 0;
   while (k < lines.length) {
     if (/^\|/.test(lines[k])) {
@@ -513,11 +670,75 @@ function lintMarkdown(md) {
   return issues;
 }
 
+/* --- Reihenfolge-/Zeilenbruch-Prüfung je Seite --- */
+const KGRAM = 16;
+function makeBloom(n) { let bits = 1 << 16; while (bits < 32 * n && bits < (1 << 28)) bits <<= 1; return { bits, a: new Uint8Array(bits >> 3) }; }
+function gramHash(s, i) { let h1 = 2166136261, h2 = 5381; for (let k = 0; k < KGRAM; k++) { const c = s.charCodeAt(i + k); h1 = Math.imul(h1 ^ c, 16777619); h2 = (Math.imul(h2, 33) + c) | 0; } return [h1 >>> 0, h2 >>> 0]; }
+function bloomAdd(B, s, i) { const [x, y] = gramHash(s, i), m = B.bits - 1; const p = x & m, q = y & m; B.a[p >> 3] |= 1 << (p & 7); B.a[q >> 3] |= 1 << (q & 7); }
+function bloomHas(B, s, i) { const [x, y] = gramHash(s, i), m = B.bits - 1; const p = x & m, q = y & m; return (B.a[p >> 3] >> (p & 7) & 1) && (B.a[q >> 3] >> (q & 7) & 1); }
+const stripMd = s => s.replace(/\]\([^)\s]*\)/g, ']').replace(/<!--.*?-->/g, '');
+const plainMd = s => s.replace(/\]\([^)\s]*\)/g, ']').replace(/[*`\\\[\]]/g, '').trim();
+const FUNC_END = /(?:^|\s)(?:und|oder|der|die|das|den|dem|des|ein|eine|einer|einen|mit|von|zu|zur|zum|für|auf|in|im|an|am|bei|nach|aus|als|dass|ob|wie|sowie|bzw|the|and|of|to|a|an|in|for)$/i;
+
+function evalPages(pages, blocks) {
+  blocks.forEach(b => { b.flag = null; });
+  const docAl = alnumOf(stripMd(assembleMd(blocks)));
+  const B = makeBloom(docAl.length);
+  for (let i = 0; i + KGRAM <= docAl.length; i++) bloomAdd(B, docAl, i);
+  const res = [];
+  for (const p of pages) {
+    const pq = { n: p.n, ai: !!p.ai, fid: null, descRate: 0, tornScore: 0, tornEx: '', cellLines: p.cellLines || 0, cellEx: p.cellEx || '', flags: [], score: 100, cols: p.cols || 1 };
+    if (p.error || !p.ref) { res.push(pq); continue; }
+    if (p.ref.length >= 40) {
+      let hit = 0, tot = 0;
+      for (let i = 0; i + KGRAM <= p.ref.length; i++) { tot++; if (bloomHas(B, p.ref, i)) hit++; }
+      pq.fid = hit / tot;
+    }
+    const em = p.emitted || [];
+    if (p.descOverride != null) pq.descRate = p.descOverride;
+    if (em.length > 4) {
+      const rk = new Map([...em].sort((a, b) => a.si - b.si).map((e, i) => [e, i]));
+      let adj = 0; for (let i = 1; i < em.length; i++) if (rk.get(em[i]) - rk.get(em[i - 1]) === 1) adj++;
+      pq.descRate = p.descOverride != null ? p.descOverride : 1 - adj / (em.length - 1);   // Anteil der Zeilenübergänge, die nicht dem PDF-Textfluss folgen
+    }
+    // zerrissene Absätze: nur Absätze dieser Seite
+    const ps = blocks.filter(b => b.pg === p.n && b.kind === 'p');
+    let torn = 0, strong = 0;
+    ps.forEach((b, i) => {
+      const t = plainMd(b.text), words = t.split(/\s+/).length, nx = ps[i + 1];
+      const dangling = words >= 4 && !/[.!?:;…"“”»)\]]$/.test(t) && !/\d$/.test(t);
+      const lowerStart = /^\p{Ll}/u.test(t);
+      let hitB = false;
+      if (nx) {
+        const nt = plainMd(nx.text);
+        if (dangling && /^\p{Ll}/u.test(nt)) { torn += 1; strong++; hitB = true; if (!pq.tornEx) pq.tornEx = '…' + t.slice(-45) + ' ⏎ ' + nt.slice(0, 45) + '…'; b.flag = nx.flag = 'torn'; }
+        else if (dangling && (/[,]$/.test(t) || FUNC_END.test(t))) { torn += 0.5; hitB = true; if (!b.flag) b.flag = 'torn'; if (!pq.tornEx) pq.tornEx = '…' + t.slice(-45) + ' ⏎ ' + nt.slice(0, 45) + '…'; }
+      }
+      if (lowerStart && !hitB && !(i > 0 && ps[i - 1].flag === 'torn')) { torn += 0.75; if (!b.flag) b.flag = 'torn'; if (!pq.tornEx) pq.tornEx = 'Absatz beginnt klein: »' + t.slice(0, 50) + '…«'; }
+    });
+    pq.tornScore = torn; pq.tornRate = ps.length ? torn / ps.length : 0; pq.paras = ps.length;
+    // Bewertung
+    let pen = 0;
+    const tornBad = (torn >= 2 && pq.tornRate >= 0.2) || torn >= 4;
+    if (pq.fid != null && pq.fid < 0.97) {
+      const base = Math.min(45, (0.98 - pq.fid) * 160);
+      const coherent = !tornBad && pq.descRate > 0.3;
+      if (coherent) { pen += base * 0.25; pq.flags.push('stream'); } else { pen += base; pq.flags.push('order'); }
+    }
+    if (tornBad) { pen += Math.min(35, torn * 8); pq.flags.push('torn'); }
+    if (pq.cellLines >= 4) { pen += 8; pq.flags.push('cells'); }
+    pq.score = Math.max(0, Math.round(100 - pen));
+    res.push(pq);
+  }
+  return res;
+}
+
 function runQC(name, pages, build) {
   const F = []; let pen = 0;
   const add = (sev, title, detail, p) => { F.push({ sev, title, detail: detail || '' }); pen += p || 0; };
   const np = pages.length, md = build.md, st = build.stats;
   const list = a => a.length > 12 ? a.slice(0, 12).join(', ') + ' … (+' + (a.length - 12) + ')' : a.join(', ');
+  const paras = build.blocks.filter(b => b.kind === 'p').map(b => b.md);
   const m = {
     pages: np, words: (md.replace(/<!--.*?-->/g, '').match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length,
     headings: st.headings, lists: st.listItems, tables: st.tables, images: pages.reduce((s, p) => s + p.imgs, 0), chars: md.length
@@ -540,7 +761,7 @@ function runQC(name, pages, build) {
   if (!scan.length && !empty.length && !errp.length) add('ok', 'Textebene vorhanden', 'Alle ' + np + ' Seiten enthalten extrahierbaren Text.');
   // 3) Vollständigkeit
   const raw = good.reduce((s, p) => s + p.rawAlnum, 0) - st.removedAlnum;
-  const mdA = cntAlnum(md.replace(/<!--.*?-->/g, '').replace(/\]\([^)\s]*\)/g, ']'));
+  const mdA = cntAlnum(stripMd(md));
   if (raw >= 30) {
     const r = mdA / raw, pc = (r * 100).toFixed(1).replace('.', ',') + ' %';
     if (r < 0.9) add('error', 'Textverlust', 'Nur ' + pc + ' der extrahierten Zeichen sind im Markdown enthalten (' + fmt(mdA) + ' von ' + fmt(raw) + ').', 30);
@@ -563,9 +784,32 @@ function runQC(name, pages, build) {
     else if (orr > 0.15) { add('warn', 'Ungewöhnlich viele Sonderzeichen', Math.round(orr * 100) + ' % – evtl. Formeln, Symbolschrift oder Kodierungsproblem.', 10); encOk = false; }
     if (encOk) add('ok', 'Zeichenkodierung', 'Keine Ersatzzeichen oder Kauderwelsch erkannt.');
   }
-  // 5) Struktur
+  // 5) Lesereihenfolge & Zeilenumbrüche (seitenweise)
+  const pq = evalPages(pages, build.blocks);
   if (raw >= 30) {
-    const paras = st.paras || [];
+    const bySt = f => pq.filter(x => x.flags.includes(f));
+    const ord = bySt('order'), torn = bySt('torn'), strm = bySt('stream'), cells = bySt('cells');
+    const pc = v => (v * 100).toFixed(1).replace('.', ',') + ' %';
+    if (ord.length) {
+      const severe = ord.some(x => x.fid < 0.8);
+      const w = ord.reduce((a, x) => (x.fid < a.fid ? x : a), ord[0]);
+      add(severe ? 'error' : 'warn', 'Lesereihenfolge weicht vom PDF-Textfluss ab', 'Seite ' + list(ord.map(x => x.n)) + ': nur ' + pc(w.fid) + ' der Textabfolge (schlechteste Seite ' + w.n + ') stimmt mit dem Textfluss im PDF überein – Spalten/Blöcke evtl. vertauscht oder Zeilen zerrissen.', Math.min(40, 7 * ord.length + (severe ? 10 : 0)));
+    }
+    if (torn.length) {
+      const w = torn.reduce((a, x) => (x.tornScore > a.tornScore ? x : a), torn[0]);
+      add('warn', 'Zerrissene Zeilen/Absätze', 'Seite ' + list(torn.map(x => x.n)) + ': Absätze enden mitten im Satz oder beginnen klein. Beispiel (S. ' + w.n + '): ' + w.tornEx, Math.min(25, 5 * torn.length + 5));
+    }
+    if (cells.length) add('warn', 'Zeilen mit großen Lücken nicht eindeutig zugeordnet', 'Seite ' + list(cells.map(x => x.n)) + ': Zeilen mit mehreren Spalten/Blöcken wurden als Fließtext gelesen. Beispiel: »' + cells[0].cellEx + '«', 5);
+    if (strm.length) add('info', 'PDF-Textfluss anders als Seitenlayout', 'Seite ' + list(strm.map(x => x.n)) + ': Die interne Reihenfolge im PDF weicht von der sichtbaren ab; die Ausgabe folgt dem Layout und wirkt zusammenhängend.', 2);
+    if (!ord.length && !torn.length && !cells.length) {
+      const fs = pq.filter(x => x.fid != null); const avg = fs.length ? fs.reduce((s, x) => s + x.fid, 0) / fs.length : 1;
+      add('ok', 'Lesereihenfolge & Zeilenumbrüche', 'Textabfolge stimmt zu ' + pc(avg) + ' mit dem PDF-Textfluss überein; keine zerrissenen Absätze erkannt.');
+    }
+  }
+  const aiPages = pages.filter(p => p.ai).map(p => p.n);
+  if (aiPages.length) add('info', 'Per KI-Korrektur angepasste Seiten', 'Seite ' + list(aiPages) + ': Text wurde zeichengleich geprüft übernommen (nur Reihenfolge/Umbrüche/Format geändert).');
+  // 6) Struktur
+  if (raw >= 30) {
     const tiny = paras.filter(t => t.split(/\s+/).length <= 2).length;
     if (paras.length >= 20 && tiny / paras.length > 0.4)
       add('warn', 'Text wirkt zerhackt', Math.round(100 * tiny / paras.length) + ' % der Absätze bestehen aus höchstens 2 Wörtern (Formular, Spalten, Folien?).', 10);
@@ -573,17 +817,19 @@ function runQC(name, pages, build) {
     if (longest > 4000) add('warn', 'Sehr langer Absatz', 'Ein Absatz hat ' + fmt(longest) + ' Zeichen – Absatzumbrüche evtl. nicht erkannt.', 5);
     const dup = paras.filter((t, i) => i > 0 && t.length > 20 && t === paras[i - 1]).length;
     if (dup) add('warn', 'Doppelte Absätze', dup + ' direkt aufeinanderfolgende identische Absätze.', 5);
-    if (st.multicolPages.length) add('warn', 'Mehrspaltiges Layout erkannt', 'Seite ' + list(st.multicolPages) + ': Spalten wurden nacheinander gelesen – Lesereihenfolge prüfen.', 5);
+    if (st.multicolPages.length) add('warn', 'Mehrspaltiger Block nicht sicher aufgelöst', 'Seite ' + list(st.multicolPages) + ': Spalten wurden nacheinander gelesen – Lesereihenfolge prüfen.', 5);
+    const colPages = pages.filter(p => (p.cols || 1) > 1).map(p => p.n);
+    if (colPages.length) add('info', 'Mehrspaltiges Layout erkannt', 'Seite ' + list(colPages) + ': Spalten wurden getrennt und nacheinander gelesen.');
     if (!st.headings && np >= 3) add('info', 'Keine Überschriften erkannt', 'Die Gliederung fehlt (alle Schriftgrößen gleich oder Layout ohne Überschriften).', 3);
     else if (st.headings) add('ok', 'Struktur', st.headings + ' Überschrift(en), ' + st.listItems + ' Listenpunkt(e), ' + st.tables + ' Tabelle(n), ' + st.codeBlocks + ' Codeblock/-blöcke erkannt.');
     if (st.tables) add('info', 'Tabellen erkannt', st.tables + ' Tabelle(n) per Layout-Heuristik gebildet – bitte stichprobenartig prüfen.');
   }
   if (st.removedLines) add('info', 'Kopf-/Fußzeilen entfernt', st.removedLines + ' wiederkehrende Zeile(n) bzw. Seitenzahlen wurden entfernt.');
-  // 6) Markdown-Validität
+  // 7) Markdown-Validität
   const lint = lintMarkdown(md);
   if (lint.length) add('warn', 'Markdown-Syntax auffällig', lint.slice(0, 5).join('; ') + (lint.length > 5 ? ' … (+' + (lint.length - 5) + ')' : ''), Math.min(15, 5 * lint.length));
   else add('ok', 'Markdown-Syntax', 'Keine Syntaxprobleme gefunden.');
-  // 7) Bilder
+  // 8) Bilder
   if (m.images) add('info', 'Bilder/Grafiken nicht enthalten', m.images + ' Bildobjekt(e) im PDF – deren Inhalt geht bei der Textumwandlung verloren.');
   if (raw < 30 && !scan.length && !errp.length && good.length) add('warn', 'Fast kein Text extrahiert', 'Insgesamt weniger als 30 Zeichen Text.', 20);
 
@@ -592,7 +838,7 @@ function runQC(name, pages, build) {
   const level = hasErr || score < 60 ? 'err' : score < 85 || F.some(f => f.sev === 'warn') ? 'warn' : 'ok';
   const order = { error: 0, warn: 1, info: 2, ok: 3 };
   F.sort((a, b) => order[a.sev] - order[b.sev]);
-  return { score, level, findings: F, metrics: m };
+  return { score, level, findings: F, metrics: m, pageQC: pq };
 }
 
 function errorQC(msg) {
@@ -639,7 +885,7 @@ function mdToHtml(md) {
 }
 
 /* ---------- UI / Zustand ---------- */
-let files = []; let nextId = 1; let running = false; let selected = null; let tab = 'md';
+let files = []; let nextId = 1; let running = false; let selected = null; let tab = 'md'; let selPage = null; let pageToken = 0;
 const getOpts = () => ({ pageSep: $('#oSep').value, stripHF: $('#oHF').checked, dehyph: $('#oHyph').checked, links: $('#oLinks').checked, analyze: $('#oAnalyze').checked });
 const lvlClass = l => l === 'ok' ? 'ok' : l === 'warn' ? 'warn' : 'err';
 
@@ -666,6 +912,8 @@ function render() {
   $('#btnClear').disabled = running || !files.length;
   $('#btnZip').disabled = running || !files.some(f => f.status === 'done');
   $('#btnReport').disabled = running || !done.length;
+  $('#btnAi').disabled = running || !files.some(f => f.status === 'done' && problemPages(f).length);
+  $('#btnImport').disabled = running || !files.some(f => f.status === 'done');
   const cnt = { ok: 0, warn: 0, err: 0 };
   done.forEach(f => cnt[f.result.qc.level]++);
   $('#summary').innerHTML = files.length
@@ -685,6 +933,51 @@ function render() {
 }
 
 const ICON = { ok: '✔', info: 'i', warn: '!', error: '✖' };
+const FLAG_TXT = { order: 'Reihenfolge', torn: 'zerrissene Zeilen', cells: 'Spalten unklar', stream: 'PDF-Fluss anders' };
+function pagesSection(f) {
+  const pq = f.result.qc.pageQC; if (!pq || !pq.length) return '';
+  const cl = x => x >= 85 ? 'ok' : x >= 60 ? 'warn' : 'err';
+  let h = '<h3 style="margin:0 0 8px;font-size:15px">Seiten' + '</h3><p class="pnote">Klick auf eine Seite zeigt das PDF neben dem erzeugten Markdown (Zahlen = Lesereihenfolge, orange = auffällig).</p><div class="chips">';
+  pq.forEach(x => { h += '<button class="chip ' + (selPage === x.n ? 'on' : '') + '" data-pg="' + x.n + '" title="' + escHtml(x.flags.map(k => FLAG_TXT[k]).join(', ') || 'unauffällig') + '">S. ' + x.n + (x.ai ? ' ✎' : '') + ' <i class="' + cl(x.score) + '">' + x.score + '</i></button>'; });
+  h += '</div>';
+  if (selPage != null) {
+    const x = pq.find(q => q.n === selPage);
+    h += '<div class="cmp"><div><h4>PDF-Seite ' + selPage + '</h4><div class="pgwrap" id="cmpLeft"></div></div><div><h4>Markdown (Seite ' + selPage + ')' + (x && x.flags.length ? ' – ' + escHtml(x.flags.map(k => FLAG_TXT[k]).join(', ')) : '') + '</h4>' +
+      (x && x.tornEx ? '<p class="pnote">Beispiel: ' + escHtml(x.tornEx) + '</p>' : '') + (x && x.fid != null ? '<p class="pnote">Textabfolge ↔ PDF-Textfluss: ' + (x.fid * 100).toFixed(1).replace('.', ',') + ' %</p>' : '') + '<div class="blocks">';
+    let n = 0;
+    f.result.build.blocks.filter(b => b.pg === selPage && b.kind !== 'mark').forEach(b => { n++; b._no = n; h += '<div class="blk ' + (b.flag || '') + '"><b>' + n + '</b><span>' + escHtml(b.md) + '</span></div>'; });
+    h += '</div></div></div>';
+  }
+  return h;
+}
+async function renderCompare(f, n) {
+  const host = $('#cmpLeft'); if (!host) return;
+  const token = ++pageToken;
+  if (!f.pdf) { host.textContent = 'PDF nicht mehr im Speicher.'; return; }
+  try {
+    const page = await f.pdf.getPage(n);
+    const w1 = page.getViewport({ scale: 1 }).width, scale = Math.min(1.6, Math.max(0.5, (host.clientWidth || 480) / w1));
+    const vp = page.getViewport({ scale }), dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cv = document.createElement('canvas'); cv.width = Math.floor(vp.width * dpr); cv.height = Math.floor(vp.height * dpr);
+    cv.style.width = vp.width + 'px'; cv.style.height = vp.height + 'px';
+    await page.render({ canvasContext: cv.getContext('2d'), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null }).promise;
+    if (token !== pageToken || !$('#cmpLeft')) return;
+    host.innerHTML = ''; host.appendChild(cv);
+    let no = 0;
+    f.result.build.blocks.filter(b => b.pg === n && b.kind !== 'mark').forEach(b => {
+      no++;
+      (b.boxes || []).filter(x => x.pg === n).forEach((x, bi) => {
+        const r = vp.convertToViewportRectangle([x.x0, x.y0, x.x1, x.y1]);
+        const d = document.createElement('div'); d.className = 'ov ' + (b.flag || '');
+        d.style.left = Math.min(r[0], r[2]) + 'px'; d.style.top = Math.min(r[1], r[3]) + 'px';
+        d.style.width = Math.abs(r[2] - r[0]) + 'px'; d.style.height = Math.abs(r[3] - r[1]) + 'px';
+        if (bi === 0) d.innerHTML = '<b>' + no + '</b>';
+        host.appendChild(d);
+      });
+    });
+    page.cleanup();
+  } catch (e) { host.textContent = 'Seite konnte nicht dargestellt werden: ' + (e.message || e); }
+}
 function renderDetail() {
   const f = files.find(x => x.id === selected);
   const box = $('#detail');
@@ -698,9 +991,11 @@ function renderDetail() {
     '<h3 style="margin:0 0 8px;font-size:15px">Qualitätscheck</h3><ul class="findings">' +
     q.findings.map(x => '<li class="' + x.sev + '"><span class="ic">' + ICON[x.sev] + '</span><div><b>' + escHtml(x.title) + '</b>' + (x.detail ? '<small>' + escHtml(x.detail) + '</small>' : '') + '</div></li>').join('') + '</ul>' +
     '<div class="metrics">' + [['Seiten', m.pages], ['Wörter', fmt(m.words)], ['Überschriften', m.headings], ['Listenpunkte', m.lists], ['Tabellen', m.tables], ['Bilder', m.images]].map(a => '<div><b>' + a[1] + '</b>' + a[0] + '</div>').join('') + '</div>' +
+    pagesSection(f) +
     (f.status === 'done' ? '<div class="tabs"><button class="tab ' + (tab === 'md' ? 'on' : '') + '" data-tab="md">Markdown</button><button class="tab ' + (tab === 'view' ? 'on' : '') + '" data-tab="view">Vorschau</button>' +
       '<span class="spacer"></span><button class="btn sec sm" id="btnCopy">Kopieren</button> <button class="btn sm" data-dl="' + f.id + '">.md herunterladen</button></div>' +
       (tab === 'md' ? '<textarea class="md" readonly></textarea>' : '<div class="render">' + mdToHtml(f.result.md) + '</div>') : '');
+  if (selPage != null) renderCompare(f, selPage);
   const ta = box.querySelector('textarea'); if (ta) { ta.value = f.result.md; ta.scrollTop = sTop; }
   const rv = box.querySelector('.render'); if (rv) rv.scrollTop = sTop;
 }
@@ -725,6 +1020,8 @@ function reportMd() {
     const q = f.result.qc;
     r += '\n## ' + f.file.name + '\n\nScore: **' + q.score + '** (' + lv[q.level] + ')\n\n';
     q.findings.forEach(x => { r += '- ' + { ok: '✔', info: 'ℹ', warn: '⚠', error: '✖' }[x.sev] + ' **' + x.title + '**' + (x.detail ? ' – ' + x.detail : '') + '\n'; });
+    const bp = (q.pageQC || []).filter(x => x.flags.length);
+    if (bp.length) { r += '\nSeiten mit Befunden:\n\n| Seite | Score | Befund | Textabfolge |\n| --- | --- | --- | --- |\n'; bp.forEach(x => { r += '| ' + x.n + ' | ' + x.score + ' | ' + x.flags.map(k => FLAG_TXT[k]).join(', ') + ' | ' + (x.fid == null ? '–' : (x.fid * 100).toFixed(1).replace('.', ',') + ' %') + ' |\n'; }); }
   });
   return r;
 }
@@ -732,11 +1029,14 @@ function reportMd() {
 async function processFile(f, opts) {
   f.status = 'run'; f.progress = [0, 1]; render();
   try {
-    const pages = await extractDoc(f.file, opts, (n, t) => { f.progress = [n, t]; render(); });
+    const ex = await extractDoc(f.file, opts, (n, t) => { f.progress = [n, t]; render(); });
+    const pages = ex.pages; f.pdf = ex.pdf;
     const build = buildMarkdown(pages, opts);
     const qc = runQC(f.file.name, pages, build);
-    f.result = { md: build.md, qc }; f.status = 'done';
+    pages.forEach(p => { p.lines = []; });
+    f.result = { md: build.md, qc, pages, build }; f.status = 'done';
   } catch (e) {
+    if (f.pdf) { try { f.pdf.destroy(); } catch (x) { /* egal */ } f.pdf = null; }
     f.status = 'error'; f.error = e.message || String(e); f.result = { md: '', qc: errorQC(f.error) };
   }
 }
@@ -751,6 +1051,167 @@ async function runAll() {
   render();
 }
 
+/* ---------- KI-Paket (Export) und KI-Korrektur (Import) ---------- */
+const folderName = f => mdName(f).replace(/\.md$/, '');
+const pageMd = (f, n) => f.result.build.blocks.filter(b => b.pg === n).map(b => b.md).join('\n\n');
+const problemPages = f => ((f.result && f.result.qc.pageQC) || []).filter(x => x.score < 85 || x.flags.some(k => k !== 'stream'));
+const FLAG_LONG = { order: 'Lesereihenfolge weicht vom PDF-Textfluss ab', torn: 'zerrissene Zeilen/Absätze', cells: 'Zeilen mit großen Lücken (Spalten unklar)', stream: 'PDF-interner Textfluss anders (nur Hinweis)' };
+
+async function pagePng(f, n) {
+  const page = await f.pdf.getPage(n), vp = page.getViewport({ scale: 1.5 });
+  const cv = document.createElement('canvas'); cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height);
+  await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; page.cleanup();
+  return new Promise(r => cv.toBlob(r, 'image/png'));
+}
+
+function aiTask(items) {
+  let t = `# Auftrag: Markdown nach PDF-Umwandlung korrigieren
+
+Die folgenden Seiten sind beim automatischen Qualitätscheck einer PDF→Markdown-Umwandlung aufgefallen. Behebe **nur Layout-Folgefehler**.
+
+## Erlaubt
+- Zerrissene Sätze/Absätze zusammenführen (Zeilen- und Absatzumbrüche korrigieren).
+- Falsche Lesereihenfolge korrigieren (Spalten/Blöcke in die sinnvolle Reihenfolge bringen). Hilfsmittel pro Seite: \`seite-N.png\` (falls vorhanden, ist das maßgebliche Bild) und \`seite-N-zeilen.json\` mit den Zeilen in der aktuellen Ausgabereihenfolge: \`t\` Text, \`x0\`/\`x1\`/\`y\` Position in PDF-Punkten (y wächst nach oben), \`s\` Schriftgröße, \`si\` Position im PDF-internen Textfluss, \`rg\` Layout-Region.
+- Überschriftsebenen, Listen und Tabellen sauber formatieren.
+
+## Verboten
+- Wörter hinzufügen, löschen, ändern, übersetzen, zusammenfassen oder Rechtschreibung „verbessern“. Das Tool vergleicht nach dem Import die Zeichen jeder Seite; abweichende Seiten werden abgelehnt.
+- Den Seitenmarker \`<!-- Seite N -->\` ändern oder weglassen.
+
+## Unsicherheit
+Wenn eine Seite schon korrekt ist oder du dir nicht sicher bist: gib sie **unverändert** zurück. Hinweise nur als HTML-Kommentar \`<!-- Hinweis: … -->\` (wird beim Import ignoriert).
+
+## Ausgabeformat (reiner Text, kein umschließender Codeblock)
+Pro Ordner/Datei zuerst eine Zeile \`<!-- Datei: ORDNERNAME -->\`, danach je Seite \`<!-- Seite N -->\` und darunter das korrigierte Markdown dieser Seite.
+
+## Befunde
+`;
+  items.forEach(it => {
+    t += `\n### ${it.folder}  (Datei: ${it.name})\n`;
+    it.pages.forEach(x => { t += `- Seite ${x.n} (Score ${x.score}): ${x.flags.map(k => FLAG_LONG[k]).join('; ') || 'auffällig'}${x.tornEx ? ' – Beispiel: ' + x.tornEx : ''}\n`; });
+  });
+  return t;
+}
+
+async function buildAiPackage() {
+  const withPng = $('#oPng').checked, zip = new JSZip(), items = [], befunde = [];
+  const btn = $('#btnAi'); const old = btn.textContent; btn.disabled = true;
+  try {
+    for (const f of files.filter(x => x.status === 'done')) {
+      const pp = problemPages(f); if (!pp.length) continue;
+      const folder = folderName(f); items.push({ folder, name: f.file.name, pages: pp });
+      for (const x of pp) {
+        btn.textContent = 'Erzeuge … ' + folder + ' S.' + x.n;
+        zip.file(folder + '/seite-' + x.n + '.md', '<!-- Seite ' + x.n + ' -->\n\n' + pageMd(f, x.n).replace(/^<!-- Seite \d+ -->\n*/, '') + '\n');
+        const pg = f.result.pages.find(q => q.n === x.n);
+        zip.file(folder + '/seite-' + x.n + '-zeilen.json', JSON.stringify(pg ? pg.emitted : [], null, 1));
+        if (withPng && f.pdf) { try { zip.file(folder + '/seite-' + x.n + '.png', await pagePng(f, x.n)); } catch (e) { /* Bild optional */ } }
+        befunde.push({ datei: f.file.name, ordner: folder, seite: x.n, score: x.score, befunde: x.flags.map(k => FLAG_LONG[k]), textabfolge_prozent: x.fid == null ? null : Math.round(x.fid * 1000) / 10, beispiel: x.tornEx || x.cellEx || '' });
+      }
+    }
+    if (!items.length) { alert('Keine auffälligen Seiten gefunden – nichts zu exportieren.'); return; }
+    zip.file('auftrag.md', aiTask(items));
+    zip.file('befunde.json', JSON.stringify(befunde, null, 2));
+    download(await zip.generateAsync({ type: 'blob' }), 'ki-paket.zip');
+  } finally { btn.textContent = old; render(); }
+}
+
+/* Import */
+function parseAiText(text) {
+  text = text.replace(/\r/g, '').trim();
+  const fm = /^```[a-z]*\n([\s\S]*?)\n```\s*$/i.exec(text); if (fm && !/\n```/.test(fm[1])) text = fm[1];
+  const out = []; let file = null, pg = null, buf = [];
+  const flush = () => { if (pg != null) out.push({ file, n: pg, text: buf.join('\n').trim() }); buf = []; };
+  for (const ln of text.split('\n')) {
+    let m;
+    if ((m = /^\s*<!--\s*Datei:\s*(.+?)\s*-->\s*$/i.exec(ln))) { flush(); pg = null; file = m[1]; continue; }
+    if ((m = /^\s*<!--\s*Seite\s+(\d+)\s*-->\s*$/i.exec(ln))) { flush(); pg = +m[1]; continue; }
+    if (/^\s*<!--\s*Hinweis.*-->\s*$/i.test(ln)) continue;
+    if (pg != null) buf.push(ln);
+  }
+  flush();
+  return out;
+}
+const countMap = s => { const m = new Map(); for (const c of alnumOf(stripMd(s))) m.set(c, (m.get(c) || 0) + 1); return m; };
+function sameText(a, b) {
+  const A = countMap(a), B = countMap(b); let diff = 0, tot = 0;
+  new Set([...A.keys(), ...B.keys()]).forEach(c => { diff += Math.abs((A.get(c) || 0) - (B.get(c) || 0)); tot += A.get(c) || 0; });
+  return { ok: diff <= Math.max(2, Math.ceil(0.003 * tot)), diff };
+}
+function parseBlocks(text, pg) {
+  const out = [], L = text.split('\n'); let i = 0;
+  const mk = (kind, md) => ({ kind, pg, md, text: md.replace(/\n/g, ' '), boxes: [] });
+  while (i < L.length) {
+    if (!L[i].trim()) { i++; continue; }
+    if (/^```/.test(L[i])) { const buf = [L[i++]]; while (i < L.length && !/^```/.test(L[i])) buf.push(L[i++]); if (i < L.length) buf.push(L[i++]); out.push(mk('code', buf.join('\n'))); continue; }
+    const buf = []; while (i < L.length && L[i].trim() && !(buf.length && /^```/.test(L[i]))) buf.push(L[i++]);
+    const t = buf.join('\n'), k = /^---$/.test(t) ? 'mark' : /^#{1,6}\s/.test(t) ? 'heading' : /^\|/.test(t) ? 'table' : /^\s*([-*+]|\d+\.)\s/.test(t) ? 'list' : 'p';
+    out.push(mk(k, t));
+  }
+  return out;
+}
+function withPage(blocks, n, newBlocks) {
+  const idx = blocks.findIndex(b => b.pg === n), rest = blocks.filter(b => b.pg !== n);
+  const at = idx < 0 ? rest.length : blocks.slice(0, idx).filter(b => b.pg !== n).length;
+  return [...rest.slice(0, at), ...newBlocks, ...rest.slice(at)];
+}
+function recount(build) {
+  const st = build.stats, B = build.blocks;
+  st.headings = B.filter(b => b.kind === 'heading').length; st.tables = B.filter(b => b.kind === 'table').length; st.codeBlocks = B.filter(b => b.kind === 'code').length;
+  st.listItems = B.filter(b => b.kind === 'list').reduce((s, b) => s + (b.items ? b.items.length : b.md.split('\n').length), 0);
+}
+
+let aiPlan = [];
+function aiCheck() {
+  const items = parseAiText($('#aiText').value); aiPlan = [];
+  const done = files.filter(f => f.status === 'done');
+  items.forEach(it => {
+    const f = it.file ? done.find(x => folderName(x) === it.file || x.file.name === it.file || mdName(x) === it.file) : (done.find(x => x.id === selected) || (done.length === 1 ? done[0] : null));
+    const row = { f, n: it.n, text: it.text, file: it.file || (f && folderName(f)) || '?', status: '', ok: false, apply: false };
+    if (!f) row.status = 'Datei nicht gefunden';
+    else if (!f.result.pages.find(p => p.n === it.n)) row.status = 'Seite existiert nicht';
+    else {
+      const old = pageMd(f, it.n), v = sameText(old, it.text);
+      if (!v.ok) row.status = 'Abgelehnt: Text verändert (' + v.diff + ' Zeichen Unterschied)';
+      else if (stripMd(it.text).replace(/\s+/g, ' ').trim() === stripMd(old).replace(/\s+/g, ' ').trim() && it.text.trim() === old.replace(/^<!-- Seite \d+ -->\n*/, '').trim()) row.status = 'Unverändert';
+      else {
+        const before = f.result.qc.pageQC.find(x => x.n === it.n).score, blocks = f.result.build.blocks;
+        const nb = parseBlocks(it.text, it.n), mark = blocks.filter(b => b.pg === it.n && b.kind === 'mark' && /^<!--/.test(b.md));
+        const keep = mark.length && !nb.some(b => /^<!-- Seite/.test(b.md)) ? [mark[0], ...nb] : nb;
+        const pgObj = f.result.pages.find(p => p.n === it.n), prevDesc = pgObj.descOverride, prevCells = pgObj.cellLines;
+        pgObj.cellLines = 0;
+        const sim = withPage(blocks, it.n, keep);
+        pgObj.descOverride = prevDesc != null ? prevDesc : (f.result.qc.pageQC.find(x => x.n === it.n).descRate);
+        const after = evalPages(f.result.pages, sim).find(x => x.n === it.n).score;
+        pgObj.descOverride = prevDesc; pgObj.cellLines = prevCells; evalPages(f.result.pages, blocks);   // Flags der Originalseiten wiederherstellen
+        row.ok = true; row.before = before; row.after = after; row.old = old; row.keep = keep; row.apply = after >= before;
+        row.status = 'Text identisch geprüft – Seitenscore ' + before + ' → ' + after + (after < before ? ' (schlechter!)' : '');
+      }
+    }
+    aiPlan.push(row);
+  });
+  $('#aiResult').innerHTML = !aiPlan.length ? '<p class="hint">Keine Seiten erkannt. Erwartet: Zeilen <code>&lt;!-- Seite N --&gt;</code> (und ggf. <code>&lt;!-- Datei: … --&gt;</code>).</p>' :
+    aiPlan.map((r, i) => '<div class="aiRow ' + (r.ok ? '' : 'bad') + '"><label>' + (r.ok ? '<input type="checkbox" data-ai="' + i + '"' + (r.apply ? ' checked' : '') + '>' : '<span>✖</span>') + '<b>' + escHtml(r.file) + ' – Seite ' + r.n + '</b></label><div class="hint">' + escHtml(r.status) + '</div>' +
+      (r.ok ? '<details><summary>Vorher / Nachher</summary><div class="cmp"><pre>' + escHtml(r.old) + '</pre><pre>' + escHtml(r.text) + '</pre></div></details>' : '') + '</div>').join('') +
+    (aiPlan.some(r => r.ok) ? '<div class="bar"><button class="btn" id="btnAiApply">Ausgewählte Seiten übernehmen</button></div>' : '');
+}
+function aiApply() {
+  const touched = new Set();
+  document.querySelectorAll('[data-ai]').forEach(cb => {
+    if (!cb.checked) return; const r = aiPlan[+cb.dataset.ai]; if (!r || !r.ok) return;
+    const b = r.f.result.build; b.blocks = withPage(b.blocks, r.n, r.keep);
+    const pg = r.f.result.pages.find(p => p.n === r.n); pg.descOverride = r.f.result.qc.pageQC.find(x => x.n === r.n).descRate; pg.ai = true; pg.cellLines = 0;
+    b.stats.multicolPages = b.stats.multicolPages.filter(x => x !== r.n);
+    touched.add(r.f);
+  });
+  touched.forEach(f => {
+    const b = f.result.build; recount(b); b.md = assembleMd(b.blocks);
+    f.result.md = b.md; f.result.qc = runQC(f.file.name, f.result.pages, b);
+  });
+  $('#aiResult').innerHTML = '<p class="hint">✔ ' + touched.size + ' Datei(en) aktualisiert. Qualitätscheck wurde neu berechnet.</p>';
+  render();
+}
+
 /* ---------- Events ---------- */
 const drop = $('#drop'), inp = $('#fileInput');
 drop.onclick = () => inp.click();
@@ -760,8 +1221,15 @@ inp.onchange = () => { addFiles(inp.files); inp.value = ''; };
 ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
 drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
 $('#btnRun').onclick = runAll;
-$('#btnClear').onclick = () => { files = []; selected = null; render(); };
+const freeFile = f => { if (f.pdf) { try { f.pdf.destroy(); } catch (x) { /* egal */ } f.pdf = null; } };
+$('#btnClear').onclick = () => { files.forEach(freeFile); files = []; selected = null; selPage = null; render(); };
 $('#oSort').onchange = render;
+$('#btnAi').onclick = buildAiPackage;
+$('#btnImport').onclick = () => { $('#aiCard').style.display = ''; $('#aiCard').scrollIntoView({ behavior: 'smooth' }); };
+$('#btnAiClose').onclick = () => { $('#aiCard').style.display = 'none'; };
+$('#btnAiCheck').onclick = aiCheck;
+$('#aiFile').onchange = async e => { const f = e.target.files[0]; if (f) { $('#aiText').value = await f.text(); aiCheck(); } e.target.value = ''; };
+$('#aiResult').addEventListener('click', e => { if (e.target.id === 'btnAiApply') aiApply(); });
 $('#btnReport').onclick = () => download(textBlob(reportMd()), 'qualitaetsbericht.md');
 $('#btnZip').onclick = async () => {
   const zip = new JSZip();
@@ -770,10 +1238,11 @@ $('#btnZip').onclick = async () => {
   download(await zip.generateAsync({ type: 'blob' }), 'pdf-zu-markdown.zip');
 };
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-open],[data-dl],[data-rm],[data-tab],#btnCopy'); if (!t) return;
-  if (t.dataset.open) { selected = +t.dataset.open; render(); $('#detail').scrollIntoView({ behavior: 'smooth' }); }
+  const t = e.target.closest('[data-open],[data-dl],[data-rm],[data-tab],[data-pg],#btnCopy'); if (!t) return;
+  if (t.dataset.open) { selected = +t.dataset.open; selPage = null; render(); $('#detail').scrollIntoView({ behavior: 'smooth' }); }
   else if (t.dataset.dl) { const f = files.find(x => x.id === +t.dataset.dl); if (f && f.result) download(textBlob(f.result.md), mdName(f)); }
-  else if (t.dataset.rm) { files = files.filter(x => x.id !== +t.dataset.rm); if (selected === +t.dataset.rm) selected = null; render(); }
+  else if (t.dataset.rm) { files.filter(x => x.id === +t.dataset.rm).forEach(freeFile); files = files.filter(x => x.id !== +t.dataset.rm); if (selected === +t.dataset.rm) { selected = null; selPage = null; } render(); }
+  else if (t.dataset.pg) { selPage = selPage === +t.dataset.pg ? null : +t.dataset.pg; renderDetail(); }
   else if (t.dataset.tab) { tab = t.dataset.tab; renderDetail(); }
   else if (t.id === 'btnCopy') { const f = files.find(x => x.id === selected); if (f) navigator.clipboard.writeText(f.result.md).then(() => { t.textContent = 'Kopiert ✔'; setTimeout(() => t.textContent = 'Kopieren', 1500); }); }
 });
